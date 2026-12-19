@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ProtoArt Fold</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Title bar strip: the window's close/minimize buttons sit here, and the whole strip drags the window -->
+  <div class="titlebar" data-tauri-drag-region></div>
+  <div class="app">
+    <!-- Left: artwork -->
+    <section class="gallery plate">
+      <header class="toolbar" data-tauri-drag-region>
+        <nav class="switch" id="tabs">
+          <button data-tab="all" class="active">all</button>
+          <button data-tab="image">mine</button>
+          <button data-tab="preset">art</button>
+          <button data-tab="fav">★ faves</button>
+        </nav>
+        <button class="key" id="addImages" title="Add your own images (⌘O)">＋</button>
+        <button class="key" id="shuffle" title="Surprise me (S)">⚄</button>
+      </header>
+      <div class="step-label eng"><span class="num">2</span> Pick artwork</div>
+      <div class="grid" id="grid"></div>
+      <p class="empty" id="emptyHint" hidden>Nothing here yet. Drop a photo anywhere to add it.</p>
+    </section>
+
+    <!-- Right: what to restyle + preview -->
+    <aside class="panel plate">
+      <header class="panel-top" data-tauri-drag-region>
+        <div class="switch" id="mode">
+          <button data-mode="folder" class="active">folders</button>
+          <button data-mode="app">apps</button>
+        </div>
+        <button class="key gear" id="settingsBtn" title="Settings and updates">⚙<span class="dot" id="updateDot" hidden></span></button>
+      </header>
+
+      <h1 class="brand"><span class="eyebrow">ProtoArt</span>fold</h1>
+      <p class="tagline" id="tagline">same folders, <em>new style.</em></p>
+
+      <div class="step-label eng"><span class="num">1</span> <span id="step1Text">Choose folders</span>
+        <span class="spacer"></span>
+        <button class="key" id="quickAdd">Desktop</button>
+        <button class="key" id="browse">Browse…</button>
+      </div>
+
+      <div class="targets" id="targets"></div>
+
+      <div class="picker" id="picker" hidden>
+        <input id="pickerSearch" placeholder="Search apps…" autocomplete="off" spellcheck="false" />
+        <ul id="pickerList"></ul>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="drop-hint" id="dropHint">
+          <strong id="dropTitle">drag &amp; drop a folder here</strong>
+          <span>or click to browse your Mac</span>
+          <span class="small">or drop a photo to turn it into a <b>fold</b></span>
+        </div>
+        <div class="preview" id="preview" hidden>
+          <img id="previewImg" alt="" />
+          <div class="preview-name" id="previewName"></div>
+          <div class="actions">
+            <button class="primary" id="applyBtn" title="Apply (Return)"><span class="num">3</span>apply <b>fold</b></button>
+            <button class="key" id="applyAllBtn" hidden>apply to all</button>
+          </div>
+          <div class="links">
+            <button class="link" id="resetBtn">restore original icon</button>
+            <button class="link" id="dockBtn" hidden title="The Dock caches icons. This restarts it so it shows the new ones.">refresh Dock</button>
+          </div>
+        </div>
+      </div>
+      <p class="shortcuts eng">←/→ artwork · ↑/↓ target · ⏎ apply · ⌘Z undo · <button class="heart" id="supportLink" title="Support ProtoArt">♥ support</button></p>
+    </aside>
+  </div>
+
+  <!-- Settings → Updates -->
+  <div class="sheet-backdrop" id="settings" hidden>
+    <div class="sheet plate">
+      <h2>Settings</h2>
+      <section>
+        <div class="eng">Updates</div>
+        <div class="row">This Mac has <span class="readout" id="curVersion">–</span><span class="spacer"></span>
+          <button class="key lit" id="checkBtn">Check now</button></div>
+        <label class="check row"><input type="checkbox" id="autoCheck" /> Check for updates once a day</label>
+        <div id="updateBox" hidden>
+          <div class="row"><b id="updName"></b><span class="spacer"></span><button class="link" id="pageBtn">release page</button></div>
+          <div class="notes" id="updNotes"></div>
+          <div class="row">
+            <button class="key lit" id="downloadBtn">Download</button>
+            <button class="key lit" id="installBtn" hidden>Install and restart</button>
+          </div>
+          <div class="meter" id="meter" hidden><div id="meterFill"></div></div>
+        </div>
+        <div class="status" id="updStatus"></div>
+      </section>
+      <section>
+        <div class="eng">Support ProtoArt</div>
+        <p class="status">ProtoArt Fold is free. If it made your Mac a little nicer, you can buy me a coffee. Thank you ♥</p>
+        <div class="row">
+          <button class="key lit" data-support="coffee">☕ Buy me a coffee</button>
+          <button class="key" data-support="paypal">PayPal</button>
+        </div>
+      </section>
+      <section>
+        <div class="eng">Privacy</div>
+        <p class="status">ProtoArt Fold only goes online to check GitHub for a new version, when you ask or once a day if you said yes. No account, no tracking.</p>
+      </section>
+      <div class="row"><span class="spacer"></span><button class="key" id="closeSettings">Done</button></div>
+    </div>
+  </div>
+
+  <div class="notice plate" id="askUpdates" hidden>
+    <span>Check for ProtoArt Fold updates once a day?</span>
+    <button class="key lit" id="askYes">Yes</button>
+    <button class="key" id="askNo">No thanks</button>
+  </div>
+
+  <div class="drop-overlay" id="dropOverlay"><div>Drop folders or apps to restyle them, or images to add art</div></div>
+  <div class="toast" id="toast"><span id="toastMsg"></span><button id="toastUndo" hidden>Undo</button></div>
+
+  <script src="main.js"></script>
+</body>
+</html>

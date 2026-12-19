@@ -1,0 +1,53 @@
+/*
+ * ProtoArt Fold theme: the warm, open feel of the reference designs (cream paper, pills, friendly rounded type)
+ * with Protoart's cues (amber stripe and lit amber, corner screws, DIN-style engraved labels).
+ * Every colour, font and radius lives here; styles.css only uses these names.
+ */
+:root {
+  --f-word: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;  /* wordmark + headings */
+  --f-eng: "DIN Alternate", "DIN Condensed", "Futura", "Avenir Next Condensed", "Helvetica Neue", Arial, sans-serif; /* labels */
+  --f-body: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, sans-serif;
+  --f-amber: "DIN Condensed", "SF Mono", Menlo, ui-monospace, monospace;
+
+  --bg: #ece3d0;              /* warm paper behind the panels */
+  --panel: #f6f0e3;           /* cream panels */
+  --panel-hi: #fbf7ee;
+  --panel-lo: #f1e9d8;
+  --panel2: #e9dfca;          /* recessed tracks (tab bar) */
+  --card: #fffaf0;            /* raised cards */
+  --text: #241c16;
+  --muted: #8a7f70;
+  --line: rgba(36, 28, 22, .1);
+  --groove: 0 1px 0 rgba(255, 255, 255, .8);
+
+  --ink: #241c16;             /* dark pills and the apply button */
+  --on-ink: #fffaf0;
+  --accent: #f2a535;          /* Protoart amber */
+  --accent-2: #e0782f;        /* warm orange */
+  --accent-3: #c8372d;        /* brick red, for the wordmark */
+  --amber: #ffae2b;
+  --glow-rgb: 255, 160, 30;
+  --star: #f4b623;
+  --danger: #b3261e;
+
+  --lit-hi: #fff1c4; --lit-mid: #ffbf55; --lit-lo: #ee9222; --lit-ink: #2a1600; --lit-edge: #b86a10;
+
+  --stripe: linear-gradient(90deg, #ec9020, #e0782f 60%, #c8372d);
+  --screw: radial-gradient(circle at 35% 35%, #ffffff, #c9c1b2 60%, #8f8676);
+  --radius: 12px;
+  --radius-lg: 22px;
+  --shadow: 0 1px 2px rgba(60, 40, 10, .06), 0 8px 24px rgba(60, 40, 10, .07);
+  --screen: #1c1712;          /* the small amber readouts */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15110d;
+    --panel: #1f1a15; --panel-hi: #241e18; --panel-lo: #1c1712; --panel2: #2a231c; --card: #2b241d;
+    --text: #f3ece0; --muted: #a39887; --line: rgba(243, 236, 224, .08);
+    --groove: 0 1px 0 rgba(255, 255, 255, .04);
+    --ink: #f3ece0; --on-ink: #1c1814;
+    --screw: radial-gradient(circle at 35% 35%, #8a8174, #4a443b 60%, #2a251f);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .35);
+  }
+}
