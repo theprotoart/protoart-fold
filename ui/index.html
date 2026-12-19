@@ -62,12 +62,27 @@
         </div>
         <div class="preview" id="preview" hidden>
           <img id="previewImg" alt="" />
+          <!-- ✥ adjust how the picture sits on the icon -->
+          <div class="adjust" id="adjust" hidden>
+            <div class="adjust-hint eng">drag to move · scroll to zoom</div>
+            <div class="adjust-row">
+              <span class="eng">zoom</span>
+              <input type="range" id="zoom" min="0.5" max="4" step="0.01" value="1" aria-label="Zoom" />
+              <button class="key small" id="fitWhole" title="Show the whole picture, with a soft blurred fill around it">show whole</button>
+            </div>
+            <div class="adjust-row">
+              <button class="link" id="resetFrame">reset</button>
+              <span class="spacer"></span>
+              <button class="key lit small" id="doneFrame">done</button>
+            </div>
+          </div>
           <div class="preview-name" id="previewName"></div>
           <div class="actions">
             <button class="primary" id="applyBtn" title="Apply (Return)"><span class="num">3</span>apply <b>fold</b></button>
             <button class="key" id="applyAllBtn" hidden>apply to all</button>
           </div>
           <div class="links">
+            <button class="link" id="adjustBtn" title="Zoom and move the picture on the icon">✥ adjust picture</button>
             <button class="link" id="resetBtn">restore original icon</button>
             <button class="link" id="dockBtn" hidden title="The Dock caches icons. This restarts it so it shows the new ones.">refresh Dock</button>
           </div>

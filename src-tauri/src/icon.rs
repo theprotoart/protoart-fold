@@ -157,18 +157,63 @@ impl Shape {
     }
 }
 
+/// How a picture sits on the icon: zoom (1 = fills the panel), the point of the picture at the panel's centre
+/// (`x`, `y` from 0 to 1), and `fit`: show the whole picture, with a soft blurred copy of it filling the gaps.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Framing {
+    #[serde(default = "one")]
+    pub zoom: f32,
+    #[serde(default = "half")]
+    pub x: f32,
+    #[serde(default = "half")]
+    pub y: f32,
+    #[serde(default)]
+    pub fit: bool,
+}
+fn one() -> f32 { 1.0 }
+fn half() -> f32 { 0.5 }
+
+impl Default for Framing {
+    fn default() -> Self {
+        Framing { zoom: 1.0, x: 0.5, y: 0.5, fit: false }
+    }
+}
+
+impl Framing {
+    pub fn clean(self) -> Framing {
+        Framing {
+            zoom: if self.zoom.is_finite() { self.zoom.clamp(0.5, 6.0) } else { 1.0 },
+            x: if self.x.is_finite() { self.x.clamp(0.0, 1.0) } else { 0.5 },
+            y: if self.y.is_finite() { self.y.clamp(0.0, 1.0) } else { 0.5 },
+            fit: self.fit,
+        }
+    }
+    pub fn is_default(&self) -> bool {
+        !self.fit && (self.zoom - 1.0).abs() < 1e-3 && (self.x - 0.5).abs() < 1e-3 && (self.y - 0.5).abs() < 1e-3
+    }
+    /// Short text for cache keys.
+    pub fn key(&self) -> String {
+        format!("{:.3},{:.3},{:.3},{}", self.zoom, self.x, self.y, self.fit as u8)
+    }
+}
+
 /// Render an icon of `size`×`size` pixels and return it as PNG bytes.
+#[allow(dead_code)] // used by the icon and test tools
 pub fn render_png(src: &DynamicImage, shape: Shape, size: u32) -> Result<Vec<u8>, String> {
+    render_png_framed(src, shape, size, &Framing::default())
+}
+
+pub fn render_png_framed(src: &DynamicImage, shape: Shape, size: u32, fr: &Framing) -> Result<Vec<u8>, String> {
     let pm = match shape {
-        Shape::Folder => render_folder(src, size)?,
-        Shape::App => render_app(src, size)?,
+        Shape::Folder => render_folder(src, size, fr)?,
+        Shape::App => render_app(src, size, fr)?,
     };
     pm.encode_png().map_err(|e| format!("PNG encoding failed: {e}"))
 }
 
 /// App icon: artwork clipped to an 824×824 rounded square centred on the
 /// 1024 grid, with the soft shadow and rim light Big Sur-style icons use.
-pub fn render_app(src: &DynamicImage, size: u32) -> Result<Pixmap, String> {
+pub fn render_app(src: &DynamicImage, size: u32, fr: &Framing) -> Result<Pixmap, String> {
     let s = size as f32 / 1024.0;
     let scale = Transform::from_scale(s, s);
     let (l, t, r, b) = (100.0, 100.0, 924.0, 924.0);
@@ -184,7 +229,7 @@ pub fn render_app(src: &DynamicImage, size: u32) -> Result<Pixmap, String> {
     canvas.draw_pixmap(0, 0, shadow.as_ref(), &Default::default(), Transform::identity(), None);
 
     let w = ((r - l) * s).round().max(1.0) as u32;
-    let art = to_pixmap(&cover(src, w, w))?;
+    let art = to_pixmap(&frame(src, w, w, fr))?;
     let mut paint = Paint::default();
     paint.anti_alias = true;
     paint.shader = Pattern::new(
@@ -237,7 +282,7 @@ fn squircle(l: f32, t: f32, r: f32, b: f32, rad: f32) -> SkPath {
     pb.finish().expect("squircle path")
 }
 
-pub fn render_folder(src: &DynamicImage, size: u32) -> Result<Pixmap, String> {
+pub fn render_folder(src: &DynamicImage, size: u32, fr: &Framing) -> Result<Pixmap, String> {
     let s = size as f32 / 1024.0;
     let scale = Transform::from_scale(s, s);
     let mut canvas = Pixmap::new(size, size).ok_or("invalid icon size")?;
@@ -252,7 +297,7 @@ pub fn render_folder(src: &DynamicImage, size: u32) -> Result<Pixmap, String> {
     // Artwork cropped to fill the front panel.
     let fw = ((r - l) * s).round().max(1.0) as u32;
     let fh = ((b - t) * s).round().max(1.0) as u32;
-    let art = cover(src, fw, fh);
+    let art = frame(src, fw, fh, fr);
     let tint = back_tint(&art);
 
     // 1. Soft drop shadow under the whole folder.
@@ -376,6 +421,55 @@ fn rounded_rect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> SkPath {
     pb.quad_to(l, t, l + rad, t);
     pb.close();
     pb.finish().expect("rounded rect path")
+}
+
+/// Place `src` in a `w`×`h` panel as `fr` says: zoomed, moved, or shown whole over a blurred copy of itself.
+pub fn frame(src: &DynamicImage, w: u32, h: u32, fr: &Framing) -> RgbaImage {
+    let fr = fr.clean();
+    if fr.is_default() {
+        return cover(src, w, h);
+    }
+    let (sw, sh) = (src.width().max(1) as f32, src.height().max(1) as f32);
+    let (wf, hf) = (w as f32, h as f32);
+    let base = if fr.fit { (wf / sw).min(hf / sh) } else { (wf / sw).max(hf / sh) };
+    let s = base * fr.zoom;
+    let (big_w, big_h) = (sw * s, sh * s);
+    // left/top of the panel's window over the scaled picture (negative = the picture is smaller than the panel)
+    let place = |c: f32, big: f32, win: f32| if big <= win { (big - win) / 2.0 } else { (c * big - win / 2.0).clamp(0.0, big - win) };
+    let (left, top) = (place(fr.x, big_w, wf), place(fr.y, big_h, hf));
+
+    let mut canvas = if big_w < wf - 0.5 || big_h < hf - 0.5 { backdrop(src, w, h) } else { RgbaImage::new(w, h) };
+    // the part of the source that shows, in source pixels
+    let (x0, y0) = (left.max(0.0) / s, top.max(0.0) / s);
+    let (x1, y1) = ((left + wf).min(big_w) / s, (top + hf).min(big_h) / s);
+    let (cx, cy) = (x0.floor() as u32, y0.floor() as u32);
+    let cw = ((x1.ceil() as u32).min(src.width()).saturating_sub(cx)).max(1);
+    let ch = ((y1.ceil() as u32).min(src.height()).saturating_sub(cy)).max(1);
+    let (out_w, out_h) = ((cw as f32 * s).round().max(1.0) as u32, (ch as f32 * s).round().max(1.0) as u32);
+    let mut part = src.crop_imm(cx, cy, cw, ch);
+    if (out_w as f32) < cw as f32 / 2.0 {
+        part = part.thumbnail_exact((out_w * 2).max(1), (out_h * 2).max(1)); // cheap pre-shrink for big photos
+    }
+    let filter = if (out_w as u64) * (out_h as u64) > 250_000 { FilterType::Lanczos3 } else { FilterType::CatmullRom };
+    let part = part.resize_exact(out_w, out_h, filter).to_rgba8();
+    let dx = (-left).max(0.0).round() as i64 - ((x0 - cx as f32) * s).round() as i64;
+    let dy = (-top).max(0.0).round() as i64 - ((y0 - cy as f32) * s).round() as i64;
+    image::imageops::overlay(&mut canvas, &part, dx, dy);
+    canvas
+}
+
+/// A soft, slightly darkened, blurred copy of the picture that fills the whole panel.
+fn backdrop(src: &DynamicImage, w: u32, h: u32) -> RgbaImage {
+    let small = cover(src, (w / 8).max(8), (h / 8).max(8));
+    let soft = image::imageops::blur(&small, 3.0); // blurred while small: cheap and smooth
+    let mut big = image::imageops::resize(&soft, w, h, FilterType::CatmullRom);
+    for px in big.pixels_mut() {
+        for c in &mut px.0[..3] {
+            *c = (*c as f32 * 0.78) as u8;
+        }
+        px.0[3] = 255;
+    }
+    big
 }
 
 /// Scale and centre-crop `src` so it exactly covers `w`×`h`.

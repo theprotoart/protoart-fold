@@ -1,6 +1,6 @@
 {
   "name": "protoart-fold",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "ProtoArt Fold build tools (Tauri CLI)",
   "license": "Apache-2.0",

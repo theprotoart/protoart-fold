@@ -45,6 +45,9 @@ struct LibraryFile {
     targets: Vec<SavedTarget>,
     #[serde(default)]
     settings: Settings,
+    /// ✥ How each picture is framed on the icon (zoom, position, show whole). Missing = the automatic crop.
+    #[serde(default)]
+    framing: HashMap<String, icon::Framing>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -77,6 +80,8 @@ struct AppState {
     dir: PathBuf,
     lib: Mutex<LibraryFile>,
     thumbs: Mutex<HashMap<String, String>>,
+    /// The last few pictures read from disk, so live previews while adjusting don't decode the file every time.
+    decoded: Mutex<Vec<(String, std::sync::Arc<image::DynamicImage>)>>,
 }
 
 impl AppState {
@@ -108,7 +113,17 @@ impl AppState {
                 .map(|e| e.file.clone())
                 .ok_or("That image is no longer in your library")?
         };
-        icon::load(&self.dir.join("images").join(file))
+        if let Some((_, img)) = self.decoded.lock().unwrap().iter().find(|(k, _)| k == id) {
+            return Ok((**img).clone());
+        }
+        let img = icon::load(&self.dir.join("images").join(file))?;
+        let mut d = self.decoded.lock().unwrap();
+        d.retain(|(k, _)| k != id);
+        d.push((id.to_string(), std::sync::Arc::new(img.clone())));
+        if d.len() > 4 {
+            d.remove(0);
+        }
+        Ok(img)
     }
 }
 
@@ -118,6 +133,7 @@ struct Item {
     name: String,
     kind: &'static str,
     favorite: bool,
+    framing: icon::Framing,
 }
 
 #[derive(Serialize)]
@@ -177,25 +193,38 @@ fn data_url(png: &[u8]) -> String {
 fn list_items(state: State<AppState>) -> Vec<Item> {
     let lib = state.lib.lock().unwrap();
     let fav = |id: &str| lib.favorites.iter().any(|f| f == id);
+    let fr = |id: &str| lib.framing.get(id).copied().unwrap_or_default();
     let mut items: Vec<Item> = lib
         .entries
         .iter()
         .rev()
-        .map(|e| Item { id: e.id.clone(), name: e.name.clone(), kind: "image", favorite: fav(&e.id) })
+        .map(|e| Item { id: e.id.clone(), name: e.name.clone(), kind: "image", favorite: fav(&e.id), framing: fr(&e.id) })
         .collect();
     items.extend(PRESETS.iter().map(|(name, _, _, _)| {
         let id = format!("preset:{name}");
-        Item { favorite: fav(&id), id, name: name.to_string(), kind: "preset" }
+        Item { favorite: fav(&id), framing: fr(&id), id, name: name.to_string(), kind: "preset" }
     }));
     items
 }
 
 /// Rendered folder preview as a data URL. Runs off the main thread.
 #[tauri::command(async)]
-fn render_preview(state: State<AppState>, id: String, size: u32, shape: Option<String>) -> Result<String, String> {
+fn render_preview(
+    state: State<AppState>,
+    id: String,
+    size: u32,
+    shape: Option<String>,
+    framing: Option<icon::Framing>,
+) -> Result<String, String> {
     let size = size.clamp(64, 1024);
     let shape = icon::Shape::parse(shape.as_deref().unwrap_or("folder"));
-    let key = format!("{id}@{size}@{shape:?}");
+    // ✥ live preview while adjusting: drawn every time, never cached
+    if let Some(fr) = framing {
+        let png = icon::render_png_framed(&state.source_for(&id, size)?, shape, size, &fr.clean())?;
+        return Ok(data_url(&png));
+    }
+    let fr = state.lib.lock().unwrap().framing.get(&id).copied().unwrap_or_default();
+    let key = if fr.is_default() { format!("{id}@{size}@{shape:?}") } else { format!("{id}@{size}@{shape:?}@{}", fr.key()) };
     if let Some(url) = state.thumbs.lock().unwrap().get(&key) {
         return Ok(url.clone());
     }
@@ -205,7 +234,7 @@ fn render_preview(state: State<AppState>, id: String, size: u32, shape: Option<S
     let png = match std::fs::read(&file) {
         Ok(bytes) if !bytes.is_empty() => bytes,
         _ => {
-            let png = icon::render_png(&state.source_for(&id, size)?, shape, size)?;
+            let png = icon::render_png_framed(&state.source_for(&id, size)?, shape, size, &fr)?;
             let _ = std::fs::write(&file, &png);
             png
         }
@@ -262,12 +291,27 @@ fn import_images(state: State<AppState>, paths: Vec<String>) -> Result<Vec<Item>
         let mut lib = state.lib.lock().unwrap();
         lib.entries.push(entry);
         state.save(&lib);
-        added.push(Item { id, name, kind: "image", favorite: false });
+        added.push(Item { id, name, kind: "image", favorite: false, framing: icon::Framing::default() });
     }
     if added.is_empty() && !errors.is_empty() {
         return Err(errors.join("\n"));
     }
     Ok(added)
+}
+
+/// ✥ Save how a picture is framed (or the automatic crop, when it's back to default).
+#[tauri::command(async)]
+fn set_framing(state: State<AppState>, id: String, framing: icon::Framing) -> icon::Framing {
+    let fr = framing.clean();
+    let mut lib = state.lib.lock().unwrap();
+    if fr.is_default() {
+        lib.framing.remove(&id);
+    } else {
+        lib.framing.insert(id.clone(), fr);
+    }
+    state.save(&lib);
+    state.thumbs.lock().unwrap().retain(|k, _| !k.starts_with(&format!("{id}@")));
+    fr
 }
 
 #[tauri::command(async)]
@@ -292,6 +336,7 @@ fn remove_item(state: State<AppState>, id: String) {
         let _ = std::fs::remove_file(state.dir.join("images").join(e.file));
     }
     lib.favorites.retain(|f| *f != id);
+    lib.framing.remove(&id);
     state.save(&lib);
     state.thumbs.lock().unwrap().retain(|k, _| !k.starts_with(&format!("{id}@")));
     for size in [256u32, 512] {
@@ -423,6 +468,7 @@ fn pick_images(app: tauri::AppHandle) -> Vec<String> {
 #[tauri::command]
 fn apply_icon(state: State<AppState>, id: String, folders: Vec<String>) -> Result<Vec<Outcome>, String> {
     let src = state.source(&id)?;
+    let fr = state.lib.lock().unwrap().framing.get(&id).copied().unwrap_or_default();
     // Render each shape at most once, however many targets there are.
     let mut cache: HashMap<bool, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
@@ -432,7 +478,7 @@ fn apply_icon(state: State<AppState>, id: String, folders: Vec<String>) -> Resul
             Some(p) => p.clone(),
             None => {
                 let shape = if app { icon::Shape::App } else { icon::Shape::Folder };
-                let p = icon::render_png(&src, shape, 1024)?;
+                let p = icon::render_png_framed(&src, shape, 1024, &fr)?;
                 cache.insert(app, p.clone());
                 p
             }
@@ -560,7 +606,7 @@ fn startup_log(dir: &Path, step: &str) {
 #[tauri::command(async)]
 fn ui_ready(app: tauri::AppHandle, state: State<AppState>, step: String) {
     startup_log(&state.dir, &step);
-    if step == "interface drawn" {
+    if step == "interface ready" {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
             let _ = w.set_focus();
@@ -591,14 +637,14 @@ fn main() {
                     }
                 }
             }
-            // Safety net: if the page hasn't said it's drawn after 4 s, show the window anyway.
+            // Safety net: if the page hasn't said it's ready after 1.5 s, show the window anyway.
             let handle = app.handle().clone();
             let log_dir = dir.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(4));
+                std::thread::sleep(std::time::Duration::from_millis(1500));
                 if let Some(w) = handle.get_webview_window("main") {
                     if !w.is_visible().unwrap_or(true) {
-                        startup_log(&log_dir, "window shown by the 4 s safety net (page was slow)");
+                        startup_log(&log_dir, "window shown by the 1.5 s safety net (page was slow)");
                         let _ = w.show();
                     }
                 }
@@ -608,7 +654,7 @@ fn main() {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
             app.manage(updater::Updater { dir: dir.join("updates"), info: Mutex::new(None) });
-            app.manage(AppState { dir, lib: Mutex::new(lib), thumbs: Mutex::new(HashMap::new()) });
+            app.manage(AppState { dir, lib: Mutex::new(lib), thumbs: Mutex::new(HashMap::new()), decoded: Mutex::new(Vec::new()) });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -636,7 +682,8 @@ fn main() {
             update_install,
             update_open_page,
             open_support,
-            ui_ready
+            ui_ready,
+            set_framing
         ])
         .run(tauri::generate_context!())
         .expect("error while running ProtoArt Fold");

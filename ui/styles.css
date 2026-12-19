@@ -182,3 +182,14 @@ label.check input { accent-color: var(--accent-2); width: 16px; height: 16px; }
 .toast.error { background: var(--danger); color: #fff; }
 .toast button { font-weight: 800; text-decoration: underline; color: var(--amber); }
 .toast.error button { color: #fff; }
+
+/* ---------- ✥ adjust picture ---------- */
+.preview img.editing { cursor: grab; touch-action: none; border-radius: 12px; outline: 2px dashed rgba(var(--glow-rgb), .7); outline-offset: 4px; }
+.preview img.editing:active { cursor: grabbing; }
+.adjust { display: grid; gap: 6px; width: 100%; max-width: 300px; }
+.adjust-hint { text-align: center; font-size: 10px; }
+.adjust-row { display: flex; align-items: center; gap: 10px; }
+.adjust-row .spacer { flex: 1; }
+.adjust input[type=range] { flex: 1; accent-color: var(--accent-2); }
+.key.small { padding: 6px 12px; font-size: 12px; }
+.key.on { color: var(--lit-ink); background: linear-gradient(180deg, var(--lit-hi), var(--lit-mid) 50%, var(--lit-lo)); }

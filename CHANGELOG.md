@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- **✥ Adjust picture:** zoom and drag any artwork to choose which part shows on the icon, or **show whole** to fit
+  the entire picture (logos, posters) with a soft blurred fill around it. Each picture remembers its framing.
+- **Opens in about half a second:** the window no longer waits up to 4 seconds before appearing.
+
 ## 0.1.1
 
 - **Opens much faster.** The window appears right away and fills in as it loads; the artwork previews are saved after

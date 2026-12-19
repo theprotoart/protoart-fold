@@ -68,6 +68,7 @@ const saveTargets = () => invoke("save_targets", { targets: state.targets });
 // ------------------------------------------------------------ mode
 
 function setMode(mode) {
+  if (state.edit) endEdit();
   state.mode = mode;
   document.querySelectorAll("#mode button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
   const c = COPY[mode];
@@ -148,6 +149,7 @@ function renderGrid() {
 }
 
 function select(id) {
+  if (state.edit && state.edit.id !== id) endEdit();
   state.selected = id;
   document.querySelectorAll(".card").forEach((c) => c.classList.toggle("selected", c.dataset.id === id));
   document.querySelector(".card.selected")?.scrollIntoView({ block: "nearest" });
@@ -258,6 +260,15 @@ async function renderPanel() {
   const id = item?.id ?? target?.appliedId;
   const shape = target?.kind ?? state.mode;
   const token = ++previewToken;
+  const editing = !!(state.edit && item && state.edit.id === item.id);
+  $("adjustBtn").hidden = !item || editing;
+  document.querySelector(".links").hidden = editing;
+  $("adjust").hidden = !editing;
+  img.classList.toggle("editing", editing);
+  if (editing) {
+    syncAdjustControls();
+    return drawLive();
+  }
   if (!id) {
     img.src = PLACEHOLDER[shape];
     return;
@@ -269,6 +280,107 @@ async function renderPanel() {
     toast(String(e), { error: true });
   }
 }
+
+// ------------------------------------------------------------ ✥ adjust picture (zoom, move, show whole)
+
+const DEFAULT_FRAME = { zoom: 1, x: 0.5, y: 0.5, fit: false };
+const clampFrame = (f) => ({ zoom: Math.min(4, Math.max(0.5, f.zoom)), x: Math.min(1, Math.max(0, f.x)), y: Math.min(1, Math.max(0, f.y)), fit: !!f.fit });
+let liveBusy = false, livePending = false, saveTimer = null;
+
+function startEdit() {
+  const item = selectedItem();
+  if (!item) return;
+  state.edit = { id: item.id, fr: { ...DEFAULT_FRAME, ...(item.framing || {}) } };
+  renderPanel();
+}
+
+function syncAdjustControls() {
+  const f = state.edit.fr;
+  $("zoom").value = f.zoom;
+  $("fitWhole").classList.toggle("on", f.fit);
+}
+
+// draws the preview with the framing being adjusted; never more than one drawing at a time
+async function drawLive() {
+  if (!state.edit) return;
+  if (liveBusy) { livePending = true; return; }
+  liveBusy = true;
+  const { id, fr } = state.edit;
+  const shape = activeTarget()?.kind ?? state.mode;
+  try {
+    const url = await invoke("render_preview", { id, size: 512, shape, framing: fr });
+    if (state.edit && state.edit.id === id) $("previewImg").src = url;
+  } catch (e) {
+    toast(String(e), { error: true });
+  }
+  liveBusy = false;
+  if (livePending) { livePending = false; drawLive(); }
+}
+
+function frameChanged() {
+  state.edit.fr = clampFrame(state.edit.fr);
+  syncAdjustControls();
+  drawLive();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveFraming, 400);
+}
+
+async function saveFraming() {
+  clearTimeout(saveTimer);
+  if (!state.edit) return;
+  const { id, fr } = state.edit;
+  const item = state.items.find((x) => x.id === id);
+  if (item && JSON.stringify(item.framing) === JSON.stringify(fr)) return;
+  const saved = await invoke("set_framing", { id, framing: fr });
+  if (item) item.framing = saved;
+  // the gallery tile and previews of this picture are drawn again with the new framing
+  for (const k of [...state.thumbs.keys()]) if (k.startsWith(id + "|")) state.thumbs.delete(k);
+  const card = [...document.querySelectorAll(".card")].find((c) => c.dataset.id === id);
+  const cimg = card?.querySelector("img");
+  if (cimg) thumb(id, state.mode).then((u) => (cimg.src = u)).catch(() => {});
+}
+
+async function endEdit() {
+  if (!state.edit) return;
+  await saveFraming();
+  state.edit = null;
+  renderPanel();
+}
+
+$("adjustBtn").addEventListener("click", startEdit);
+$("doneFrame").addEventListener("click", endEdit);
+$("resetFrame").addEventListener("click", () => { state.edit.fr = { ...DEFAULT_FRAME }; frameChanged(); });
+$("fitWhole").addEventListener("click", () => { const f = state.edit.fr; f.fit = !f.fit; f.zoom = 1; frameChanged(); });
+$("zoom").addEventListener("input", (e) => { state.edit.fr.zoom = Number(e.target.value); frameChanged(); });
+
+// drag the picture: the share of the panel you drag is how far the picture moves
+(() => {
+  const img = $("previewImg");
+  let start = null;
+  img.addEventListener("pointerdown", (e) => {
+    if (!state.edit) return;
+    img.setPointerCapture(e.pointerId);
+    start = { x: e.clientX, y: e.clientY, fr: { ...state.edit.fr } };
+  });
+  img.addEventListener("pointermove", (e) => {
+    if (!state.edit || !start) return;
+    const app = (activeTarget()?.kind ?? state.mode) === "app";
+    const panelW = img.clientWidth * (app ? 0.8 : 0.875), panelH = img.clientHeight * (app ? 0.8 : 0.59);
+    const z = Math.max(1, start.fr.zoom);
+    state.edit.fr.x = start.fr.x - (e.clientX - start.x) / (panelW * z);
+    state.edit.fr.y = start.fr.y - (e.clientY - start.y) / (panelH * z);
+    frameChanged();
+  });
+  const stop = () => (start = null);
+  img.addEventListener("pointerup", stop);
+  img.addEventListener("pointercancel", stop);
+  img.addEventListener("wheel", (e) => {
+    if (!state.edit) return;
+    e.preventDefault();
+    state.edit.fr.zoom *= Math.exp(-e.deltaY * 0.0025);
+    frameChanged();
+  }, { passive: false });
+})();
 
 // ------------------------------------------------------------ apply / undo
 
@@ -284,6 +396,7 @@ async function applyIcon(id, paths) {
 async function apply(paths) {
   const id = state.selected;
   if (!id || !paths.length) return;
+  await saveFraming(); // ✥ use the framing being adjusted
   const before = paths.map((p) => ({ path: p, prevId: state.targets.find((t) => t.path === p)?.appliedId ?? null }));
   $("applyBtn").disabled = true;
   try {
@@ -461,6 +574,13 @@ window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(async (event) => {
 // ------------------------------------------------------------ keyboard
 
 document.addEventListener("keydown", (e) => {
+  if (state.edit && e.target.tagName !== "INPUT") {
+    const f = state.edit.fr, step = e.shiftKey ? 0.05 : 0.01;
+    const keys = { ArrowLeft: () => (f.x += step), ArrowRight: () => (f.x -= step), ArrowUp: () => (f.y += step), ArrowDown: () => (f.y -= step),
+                   "+": () => (f.zoom *= 1.05), "=": () => (f.zoom *= 1.05), "-": () => (f.zoom /= 1.05),
+                   Escape: () => endEdit(), Enter: () => endEdit() };
+    if (keys[e.key]) { e.preventDefault(); keys[e.key](); if (state.edit) frameChanged(); return; }
+  }
   if (e.target.tagName === "INPUT") return;
   if (!$("settings").hidden) {
     if (e.key === "Escape") closeSettings();
@@ -618,7 +738,12 @@ $("askNo").addEventListener("click", () => answerAsk(false));
 
 // ⏱ startup: the window stays hidden until the interface has drawn (Rust shows it after 4 s at the latest)
 const logStep = (step) => invoke("ui_ready", { step }).catch(() => {});
-const shown = () => requestAnimationFrame(() => requestAnimationFrame(() => logStep("interface drawn")));
+// Show the window as soon as the interface is laid out. (Don't wait for a frame: macOS doesn't draw a hidden window,
+// so a "drawn" signal would never come until the window is shown.) The first frame after showing is logged too.
+const shown = () => {
+  logStep("interface ready");
+  requestAnimationFrame(() => requestAnimationFrame(() => logStep("interface drawn")));
+};
 logStep("page loaded");
 
 (async () => {

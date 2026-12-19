@@ -15,6 +15,8 @@ Free and open source. Everything stays on your Mac: no account, no cloud, no tra
 
 - **Folders:** drag folders in (or add every folder on your Desktop), pick artwork, press **apply fold**.
   **Restore original icon** puts the Mac's own back.
+- **✥ Adjust picture:** zoom and drag to choose which part of a picture shows, or show the whole picture with a
+  soft blurred fill (great for logos).
 - **Apps:** restyle app icons too, from a searchable list of your Applications.
 - **Artwork:** 16 built-in designs (sunsets, polka dots, stripes, waves, retro rings, gradients), or drop in any photo
   (JPG, PNG, WebP, HEIC…).
