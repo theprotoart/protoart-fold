@@ -87,12 +87,18 @@ impl AppState {
     }
 
     fn source(&self, id: &str) -> Result<image::DynamicImage, String> {
+        self.source_for(id, 1024)
+    }
+
+    /// The artwork, drawn just big enough for an icon of `icon_size` pixels.
+    fn source_for(&self, id: &str, icon_size: u32) -> Result<image::DynamicImage, String> {
         if let Some(name) = id.strip_prefix("preset:") {
             let (_, kind, a, b) = PRESETS
                 .iter()
                 .find(|p| p.0 == name)
                 .ok_or("Unknown preset")?;
-            return Ok(icon::preset_art(kind, *a, *b));
+            let width = ((icon_size as f32 * 0.9) as u32).max(120);
+            return Ok(icon::preset_art_sized(kind, *a, *b, width));
         }
         let file = {
             let lib = self.lib.lock().unwrap();
@@ -167,7 +173,7 @@ fn data_url(png: &[u8]) -> String {
 
 // ---------------------------------------------------------------- commands
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_items(state: State<AppState>) -> Vec<Item> {
     let lib = state.lib.lock().unwrap();
     let fav = |id: &str| lib.favorites.iter().any(|f| f == id);
@@ -193,10 +199,31 @@ fn render_preview(state: State<AppState>, id: String, size: u32, shape: Option<S
     if let Some(url) = state.thumbs.lock().unwrap().get(&key) {
         return Ok(url.clone());
     }
-    let png = icon::render_png(&state.source(&id)?, shape, size)?;
+    // Saved on disk too, so the next launch shows thumbnails instantly instead of drawing them again.
+    // (Kept per app version, so new or changed artwork in an update is redrawn.)
+    let file = thumb_cache_dir(&state.dir).join(format!("{:016x}.png", fnv1a(&key)));
+    let png = match std::fs::read(&file) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => {
+            let png = icon::render_png(&state.source_for(&id, size)?, shape, size)?;
+            let _ = std::fs::write(&file, &png);
+            png
+        }
+    };
     let url = data_url(&png);
     state.thumbs.lock().unwrap().insert(key, url.clone());
     Ok(url)
+}
+
+fn thumb_cache_dir(dir: &Path) -> PathBuf {
+    let d = dir.join("thumbs").join(env!("CARGO_PKG_VERSION"));
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// Small stable hash for cache file names.
+fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
 #[tauri::command(async)]
@@ -243,7 +270,7 @@ fn import_images(state: State<AppState>, paths: Vec<String>) -> Result<Vec<Item>
     Ok(added)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_favorite(state: State<AppState>, id: String) -> bool {
     let mut lib = state.lib.lock().unwrap();
     let now = if let Some(i) = lib.favorites.iter().position(|f| *f == id) {
@@ -257,7 +284,7 @@ fn toggle_favorite(state: State<AppState>, id: String) -> bool {
     now
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_item(state: State<AppState>, id: String) {
     let mut lib = state.lib.lock().unwrap();
     if let Some(i) = lib.entries.iter().position(|e| e.id == id) {
@@ -267,10 +294,16 @@ fn remove_item(state: State<AppState>, id: String) {
     lib.favorites.retain(|f| *f != id);
     state.save(&lib);
     state.thumbs.lock().unwrap().retain(|k, _| !k.starts_with(&format!("{id}@")));
+    for size in [256u32, 512] {
+        for shape in [icon::Shape::Folder, icon::Shape::App] {
+            let key = format!("{id}@{size}@{shape:?}");
+            let _ = std::fs::remove_file(thumb_cache_dir(&state.dir).join(format!("{:016x}.png", fnv1a(&key))));
+        }
+    }
 }
 
 /// Sort dropped paths into folders (targets) and images (new artwork).
-#[tauri::command]
+#[tauri::command(async)]
 fn classify_paths(paths: Vec<String>) -> Classified {
     let mut out = Classified { folders: vec![], images: vec![] };
     for p in paths {
@@ -284,7 +317,7 @@ fn classify_paths(paths: Vec<String>) -> Classified {
     out
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_folders() -> Result<Vec<Target>, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set")?;
     let desktop = PathBuf::from(home).join("Desktop");
@@ -305,7 +338,7 @@ fn desktop_folders() -> Result<Vec<Target>, String> {
 }
 
 /// Apps in /Applications and ~/Applications, so app icons are one click away.
-#[tauri::command]
+#[tauri::command(async)]
 fn list_apps() -> Vec<Target> {
     let mut roots = vec![PathBuf::from("/Applications")];
     if let Ok(home) = std::env::var("HOME") {
@@ -322,21 +355,23 @@ fn list_apps() -> Vec<Target> {
     apps
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_targets(state: State<AppState>, targets: Vec<SavedTarget>) {
     let mut lib = state.lib.lock().unwrap();
     lib.targets = targets;
     state.save(&lib);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn saved_targets(state: State<AppState>) -> Vec<SavedTarget> {
     // Drop anything that was deleted or moved since last time.
-    state.lib.lock().unwrap().targets.iter().filter(|t| Path::new(&t.path).exists()).cloned().collect()
+    // (copied out first, so a slow or sleeping drive never holds up anything else)
+    let targets = state.lib.lock().unwrap().targets.clone();
+    targets.into_iter().filter(|t| Path::new(&t.path).exists()).collect()
 }
 
 /// The Dock caches app icons; restarting it picks up the new ones.
-#[tauri::command]
+#[tauri::command(async)]
 fn refresh_dock() {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("/usr/bin/killall").arg("Dock").spawn();
@@ -435,7 +470,7 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
@@ -445,7 +480,7 @@ fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_auto_check(state: State<AppState>, on: bool) {
     let mut lib = state.lib.lock().unwrap();
     lib.settings.auto_check = Some(on);
@@ -484,7 +519,7 @@ fn update_install(app: tauri::AppHandle, up: State<updater::Updater>, path: Stri
     updater::install(&app, &path, &up.dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn update_open_page(up: State<updater::Updater>) {
     if let Some(info) = up.info.lock().unwrap().as_ref() {
         updater::open_page(info);
@@ -497,7 +532,7 @@ const SUPPORT_LINKS: &[(&str, &str)] = &[
     ("paypal", "https://www.paypal.com/qrcodes/p2pqrc/UUTNQRKN2MEU8"),
 ];
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_support(which: String) -> Result<(), String> {
     let (_, url) = SUPPORT_LINKS.iter().find(|(k, _)| *k == which).ok_or("Unknown link")?;
     #[cfg(target_os = "macos")]
@@ -507,7 +542,33 @@ fn open_support(which: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+/// ⏱ Startup log: ~/Library/Application Support/com.protoart.fold/startup.log (last launch only).
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+fn startup_log(dir: &Path, step: &str) {
+    let ms = START.get().map(|t| t.elapsed().as_millis()).unwrap_or(0);
+    let line = format!("{ms:>6} ms  {step}\n");
+    let path = dir.join("startup.log");
+    let mut opts = std::fs::OpenOptions::new();
+    if step == "app started" { opts.write(true).create(true).truncate(true); } else { opts.append(true).create(true); }
+    if let Ok(mut f) = opts.open(path) {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// The page calls this once it has drawn: log it and show the window.
+#[tauri::command(async)]
+fn ui_ready(app: tauri::AppHandle, state: State<AppState>, step: String) {
+    startup_log(&state.dir, &step);
+    if step == "interface drawn" {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
+}
+
+#[tauri::command(async)]
 fn reveal(path: String) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
@@ -519,8 +580,29 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let _ = START.set(std::time::Instant::now());
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(dir.join("images"))?;
+            startup_log(&dir, "app started");
+            if let Ok(rd) = std::fs::read_dir(dir.join("thumbs")) {
+                for e in rd.flatten() {
+                    if e.file_name() != env!("CARGO_PKG_VERSION") {
+                        let _ = std::fs::remove_dir_all(e.path());
+                    }
+                }
+            }
+            // Safety net: if the page hasn't said it's drawn after 4 s, show the window anyway.
+            let handle = app.handle().clone();
+            let log_dir = dir.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if let Some(w) = handle.get_webview_window("main") {
+                    if !w.is_visible().unwrap_or(true) {
+                        startup_log(&log_dir, "window shown by the 4 s safety net (page was slow)");
+                        let _ = w.show();
+                    }
+                }
+            });
             let lib = std::fs::read_to_string(dir.join("library.json"))
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
@@ -553,7 +635,8 @@ fn main() {
             update_download,
             update_install,
             update_open_page,
-            open_support
+            open_support,
+            ui_ready
         ])
         .run(tauri::generate_context!())
         .expect("error while running ProtoArt Fold");

@@ -60,20 +60,30 @@ fn sips_convert(path: &Path) -> Option<DynamicImage> {
 }
 
 /// Built-in artwork, drawn from two colours. `kind`: gradient, sunset, dots, stripes, waves or rings.
+#[allow(dead_code)] // used by the icon and test tools
 pub fn preset_art(kind: &str, a: [u8; 3], b: [u8; 3]) -> DynamicImage {
+    preset_art_sized(kind, a, b, 600)
+}
+
+/// Draws the artwork `width` pixels wide (3:2), only as big as the icon being made needs.
+pub fn preset_art_sized(kind: &str, a: [u8; 3], b: [u8; 3], width: u32) -> DynamicImage {
+    let (out_w, out_h) = (width.max(60), (width.max(60) * 2) / 3);
+    let k = 600.0 / out_w as f32; // pattern coordinates stay on the 600×400 design canvas
     let (w, h) = (600u32, 400u32);
-    let base = gradient_art(a, b).to_rgba8();
+    let base = gradient_art_sized(a, b, out_w, out_h).to_rgba8();
     let mix = |p: [u8; 4], c: [u8; 3], t: f32| {
         let t = t.clamp(0.0, 1.0);
-        image::Rgba([0, 1, 2].map(|i| (p[i] as f32 * (1.0 - t) + c[i] as f32 * t) as u8).into_iter().chain([255]).collect::<Vec<_>>().try_into().unwrap())
+        let m = |i: usize| (p[i] as f32 * (1.0 - t) + c[i] as f32 * t) as u8;
+        image::Rgba([m(0), m(1), m(2), 255])
     };
     let light = [0, 1, 2].map(|i| (a[i] as u16 + (255 - a[i] as u16) * 3 / 4) as u8);
     let dark = [0, 1, 2].map(|i| (a[i] as u16 * 2 / 5) as u8);
-    let aa = |d: f32| (0.5 - d).clamp(0.0, 1.0); // 1px anti-aliased edge from a signed distance
-    let mut img = RgbaImage::new(w, h);
+    let mut img = RgbaImage::new(out_w, out_h);
+    let aa = |d: f32| (0.5 - d / k).clamp(0.0, 1.0); // anti-aliased edge, one output pixel wide
     for (x, y, px) in img.enumerate_pixels_mut() {
         let p = base.get_pixel(x, y).0;
-        let (fx, fy) = (x as f32, y as f32);
+        let (fx, fy) = (x as f32 * k, y as f32 * k);
+        let y = fy as u32;
         *px = match kind {
             "sunset" => {
                 let (sx, sy, r) = (w as f32 * 0.5, h as f32 * 0.6, 70.0);
@@ -109,8 +119,12 @@ pub fn preset_art(kind: &str, a: [u8; 3], b: [u8; 3]) -> DynamicImage {
 }
 
 /// Built-in artwork: a diagonal two-colour gradient with a soft glow.
+#[allow(dead_code)]
 pub fn gradient_art(a: [u8; 3], b: [u8; 3]) -> DynamicImage {
-    let (w, h) = (600u32, 400u32);
+    gradient_art_sized(a, b, 600, 400)
+}
+
+pub fn gradient_art_sized(a: [u8; 3], b: [u8; 3], w: u32, h: u32) -> DynamicImage {
     let mut img = RgbaImage::new(w, h);
     let (gx, gy, gr) = (w as f32 * 0.72, h as f32 * 0.3, h as f32 * 0.75);
     for (x, y, px) in img.enumerate_pixels_mut() {

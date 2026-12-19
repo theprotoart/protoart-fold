@@ -104,7 +104,7 @@ function renderGrid() {
   const grid = $("grid");
   grid.innerHTML = "";
   const items = visibleItems();
-  $("emptyHint").hidden = items.length > 0;
+  $("emptyHint").hidden = items.length > 0 || state.loading;
   const shape = state.mode;
 
   for (const it of items) {
@@ -616,10 +616,24 @@ $("askNo").addEventListener("click", () => answerAsk(false));
 
 // ------------------------------------------------------------ start
 
+// ⏱ startup: the window stays hidden until the interface has drawn (Rust shows it after 4 s at the latest)
+const logStep = (step) => invoke("ui_ready", { step }).catch(() => {});
+const shown = () => requestAnimationFrame(() => requestAnimationFrame(() => logStep("interface drawn")));
+logStep("page loaded");
+
 (async () => {
-  state.targets = (await invoke("saved_targets")).map((t) => ({ ...t, kind: t.kind === "app" ? "app" : "folder" }));
+  // Draw the window first (panels, tabs, empty slots), then fill it in: nothing slow can hold up the window.
+  state.loading = true;
+  renderGrid();
+  renderPanel();
+  shown();
+  const [targets, items] = await Promise.all([invoke("saved_targets"), invoke("list_items")]);
+  state.loading = false;
+  state.targets = targets.map((t) => ({ ...t, kind: t.kind === "app" ? "app" : "folder" }));
   state.activePath = visibleTargets()[0]?.path ?? null;
-  await loadItems();
+  state.items = items;
+  logStep("library and saved folders read");
+  renderGrid();
   renderPanel();
   const info = await invoke("app_info");
   if (info.settings.autoCheck == null) setTimeout(() => ($("askUpdates").hidden = false), 1500);
